@@ -7,3 +7,6 @@ curve
 
 # Private keys and certificates of components that ran here
 certs/
+
+# Configs of components that ran here, which hold tokens and keys
+*.yaml
