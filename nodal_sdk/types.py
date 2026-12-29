@@ -1,5 +1,4 @@
-from typing import Dict, List, Literal, NotRequired, Tuple, TypedDict
-from numpy.typing import NDArray
+from typing import Dict, List, Literal, NotRequired, TypedDict
 
 
 class GlobalIpMitigation(TypedDict):
@@ -56,10 +55,12 @@ class Mitigation(TypedDict):
     targets: MitigationType
     status: Literal["Requested", "Unrequested", "Enabled", "Disabled"]
 
+    metadata: NotRequired[Dict[str, str]]
+
     tag: str
     case_id: str | None
     ts: float
-    expiry: float
+    expiry: float | None  # None = permanent (0 on the wire)
 
 
 class Event(TypedDict):
@@ -75,27 +76,38 @@ class Event(TypedDict):
     peer_ip: NotRequired[str]
     trigger_packet: NotRequired[Dict]
     metadata: Dict[str, str]
+    surprise: NotRequired[float]
     ts: float
 
 
-class Inference(TypedDict):
-    inference_id: str
+class ChainInstance(TypedDict):
+    score: float
     ts: float
-    c2_chain: List[Tuple[DeviceKey, NDArray]]
+
+
+class C2Chain(TypedDict):
+    chain: List[DeviceKey]
     average: float
-    histogram: List[float]
+    instances: List[ChainInstance]
+    ts: float
 
 
 class Case(TypedDict):
     case_id: str
+    group_id: NotRequired[str]
     variant: str
     description: str
-    mac: str
-    ips: Dict[str, float]
-    ns_ip: str
+    device_id: NotRequired[DeviceKey]
+    identity: NotRequired[IdentityData]
     events: List[Event]
-    inferences: List[Inference]
-    fabric: NDArray
-    expiry: float
+    chains: List[C2Chain]
+    surprise: NotRequired[float]
+    confidence: NotRequired[float]
     ts: float
     closed: bool
+
+    summary: str
+    ips: Dict[str, int]
+    ns_ip: str
+    actor_ip: NotRequired[str]
+    fqdn: str

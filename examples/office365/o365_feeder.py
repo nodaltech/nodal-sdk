@@ -22,15 +22,14 @@ Moving parts:
   webserver thread     single threaded on purpose: it answers Graph's
                        validationToken handshake, then does the real work
                        inline and returns 200. Being the only request thread
-                       makes it the sole owner of the PUB socket, so sends need
-                       no lock, and two notifications for one drive cannot both
-                       advance that drive's cursor, so neither does the cursor.
+                       serialises the work, so two notifications for one drive
+                       cannot both advance that drive's cursor.
   subscription thread  creates and renews subscriptions, so an expired or
                        dropped subscription repairs itself
-  asyncio main loop    runs the SDK's ZAP authenticator and nothing else. It
-                       must never block: libzmq holds every incoming CURVE
-                       connection until ZAP answers it, so blocking work goes
-                       on a thread.
+  asyncio main loop    runs the SDK's gRPC server, which brain connects into, and
+                       nothing else. It must never block, or events queued by
+                       feeder.send() stop flowing, so blocking work goes on a
+                       thread.
 
 Run: python3 o365_feeder.py [--dry-run] [--replay changes.json]
 """
@@ -81,6 +80,7 @@ COMPONENT_TOKEN: "" # Component token configured in your ghost
 COMPONENT_IP: "127.0.0.1" # Addr where brain can reach this component
 LISTEN_PORT: 4002  # Port for brain to connect to this component on
 GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake
+CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects
 
 # ---- Entra app registration ----
 # Needs the Microsoft Graph *application* permissions Files.Read.All (or
@@ -204,9 +204,9 @@ class O365Feed:
 
     def send(self, events: List[Event]) -> None:
         """
-        Publish to Brain. Only ever called from the single webserver thread,
-        which is the one thread that touches the SDK's PUB socket after the
-        main thread creates it, so there is nothing to serialise.
+        Publish to Brain. Called from the webserver thread; the SDK's
+        Feeder.send() is thread-safe and hands each event to the asyncio
+        loop, which streams it to Brain.
         """
         if not events:
             return
@@ -459,8 +459,14 @@ async def main():
 
     conf = load_config()
 
-    feeder = Feeder(conf["COMPONENT_NAME"], conf["LISTEN_PORT"])
-    await feeder.register(conf["COMPONENT_IP"], conf["GHOST_URL"], conf["COMPONENT_TOKEN"])
+    feeder = Feeder(conf["COMPONENT_NAME"], conf.get("LISTEN_PORT"))
+    await feeder.register(
+        conf.get("COMPONENT_IP"),
+        conf["GHOST_URL"],
+        conf["COMPONENT_TOKEN"],
+        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
+    )
     log.info("registered feeder '%s' with ghost", conf["COMPONENT_NAME"])
     await asyncio.sleep(2.0)
 

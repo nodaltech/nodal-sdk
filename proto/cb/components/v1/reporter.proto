@@ -1,0 +1,21 @@
+syntax = "proto3";
+package cb.components.v1;
+
+import "cb/common/v1/common.proto";
+import "google/protobuf/empty.proto";
+
+message ReporterMessage {
+  oneof payload {
+    cb.common.v1.Event event = 1;
+    cb.common.v1.Case case = 2;
+  }
+}
+
+service Reporter {
+  rpc Report(stream ReporterMessage) returns (stream google.protobuf.Empty);
+}
+
+// Served by the brain
+service ReverseReporter {
+  rpc Report(google.protobuf.Empty) returns (stream ReporterMessage);
+}

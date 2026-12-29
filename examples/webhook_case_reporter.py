@@ -34,6 +34,9 @@ async def main():
                 'GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake\n'
             )
             fout.write(
+                'CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects\n'
+            )
+            fout.write(
                 'WEBHOOK_URL: "http://localhost:8080/report" # Where to POST case info\n'
             )
             fout.write(
@@ -42,9 +45,13 @@ async def main():
         print("wrote config file " + cf + " in local dir, please edit it")
         exit(1)
 
-    reporter = Reporter(conf["COMPONENT_NAME"], conf["LISTEN_PORT"])
+    reporter = Reporter(conf["COMPONENT_NAME"], conf.get("LISTEN_PORT"))
     await reporter.register(
-        conf["COMPONENT_IP"], conf["GHOST_URL"], conf["COMPONENT_TOKEN"]
+        conf.get("COMPONENT_IP"),
+        conf["GHOST_URL"],
+        conf["COMPONENT_TOKEN"],
+        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
     )
     reporter.subscribe_cases()
 
@@ -54,7 +61,6 @@ async def main():
         data = copy.deepcopy(case)
 
         # you can rearrange things however you want before sending data
-        del data["fabric"]  # this is visualization data, not needed
         print(str(data))
 
         headers = {

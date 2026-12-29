@@ -42,6 +42,9 @@ async def main():
                 'GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake\n'
             )
             fout.write(
+                'CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects\n'
+            )
+            fout.write(
                 'AWS_NETWORK_ACL_ID: ""  # Replace with your actual network acl ID\n'
             )
             fout.write('AWS_REGION: ""  # Replace with your AWS region\n')
@@ -55,9 +58,13 @@ async def main():
         print("wrote config file " + cf + " in local dir, please edit it")
         exit(1)
 
-    mitigator = Mitigator(conf["COMPONENT_NAME"], conf["LISTEN_PORT"])
+    mitigator = Mitigator(conf["COMPONENT_NAME"], conf.get("LISTEN_PORT"))
     await mitigator.register(
-        conf["COMPONENT_IP"], conf["GHOST_URL"], conf["COMPONENT_TOKEN"]
+        conf.get("COMPONENT_IP"),
+        conf["GHOST_URL"],
+        conf["COMPONENT_TOKEN"],
+        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
     )
 
     async def enable(mitigation: Mitigation) -> Mitigation | None:

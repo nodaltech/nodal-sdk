@@ -31,12 +31,19 @@ async def main():
             fout.write(
                 'GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake\n'
             )
+            fout.write(
+                'CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects\n'
+            )
         print("wrote config file " + cf + " in local dir, please edit it")
         exit(1)
 
-    reporter = Reporter(conf["COMPONENT_NAME"], conf["LISTEN_PORT"])
+    reporter = Reporter(conf["COMPONENT_NAME"], conf.get("LISTEN_PORT"))
     await reporter.register(
-        conf["COMPONENT_IP"], conf["GHOST_URL"], conf["COMPONENT_TOKEN"]
+        conf.get("COMPONENT_IP"),
+        conf["GHOST_URL"],
+        conf["COMPONENT_TOKEN"],
+        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
     )
     reporter.subscribe_cases()
 

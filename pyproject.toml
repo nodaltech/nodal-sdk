@@ -9,4 +9,4 @@ description = "Nodal SDK for Cyberbrain integrations"
 authors = [{name = "Nathan", email = "nathan@nodaltechnologies.com"}]
 license = {text = "MIT"}
 readme = "README.md"
-dependencies = [ "zmq", "requests" ]  # Add dependencies here
+dependencies = [ "grpcio>=1.86.1", "protobuf>=7.35.1", "cryptography>=42", "requests" ]

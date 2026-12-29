@@ -3,9 +3,12 @@ from typing import Any, Dict, List
 from uuid import uuid4
 import ctypes
 import json
-import zmq
 
+import grpc
+
+from nodal_sdk import convert
 from nodal_sdk.component import Component
+from nodal_sdk.pb.cb.components.v1 import feeder_pb2_grpc
 from nodal_sdk.types import DeviceKey, Event
 
 
@@ -75,6 +78,31 @@ class EventBuilder:
 
 
 class Feeder(Component):
-    def __init__(self, name: str, port: int):
-        context = zmq.Context.instance()
-        super().__init__(name, "Feeder", port, context)
+    """Streams events to brain. Call `send("event", event_dict)`; it never blocks,
+    and events sent while brain isn't connected are dropped (brain wants live data)."""
+
+    def __init__(self, name: str, port: int | None = None):
+        super().__init__(name, "Feeder", port)
+
+    def _add_service(self, server: grpc.aio.Server):
+        feeder_pb2_grpc.add_FeederServicer_to_server(_FeederService(self), server)
+
+    def _call(self, channel, outgoing):
+        return feeder_pb2_grpc.ReverseFeederStub(channel).Feed(outgoing)
+
+    def _encode(self, cmd: str, data: Any):
+        if cmd == "event":
+            return convert.event_to_pb(data)
+        return None
+
+
+class _FeederService(feeder_pb2_grpc.FeederServicer):
+    """cb.components.v1.Feeder: brain opens Feed and we stream events down it."""
+
+    def __init__(self, feeder: Feeder):
+        self.feeder = feeder
+
+    async def Feed(self, request_iterator, context):
+        # brain's side of the stream carries only Empty keepalives
+        async for e in self.feeder._serve_stream(request_iterator, context):
+            yield e

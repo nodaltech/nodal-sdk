@@ -1,0 +1,14 @@
+syntax = "proto3";
+package cb.components.v1;
+
+import "cb/common/v1/common.proto";
+import "google/protobuf/empty.proto";
+
+service Feeder {
+  rpc Feed(stream google.protobuf.Empty) returns (stream cb.common.v1.Event);
+}
+
+// Served by the brain
+service ReverseFeeder {
+  rpc Feed(stream cb.common.v1.Event) returns (stream google.protobuf.Empty);
+}

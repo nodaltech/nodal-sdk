@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from typing import Any, Awaitable, Callable
-import zmq
 import json
 import sqlite3
 import time
 
+import grpc
+
+from nodal_sdk import convert
 from nodal_sdk.component import Component
+from nodal_sdk.pb.cb.components.v1 import mitigator_pb2_grpc
 from nodal_sdk.types import Mitigation as MT, MitigationType
 
 
@@ -62,10 +65,23 @@ class Mitigation:
 class Mitigator(Component):
     db: sqlite3.Connection
 
-    def __init__(self, name: str, port: int):
+    def __init__(self, name: str, port: int | None = None):
         self._initdb(name)
-        context = zmq.Context.instance()
-        super().__init__(name, "Mitigator", port, context)
+        super().__init__(name, "Mitigator", port)
+
+    def _add_service(self, server: grpc.aio.Server):
+        mitigator_pb2_grpc.add_MitigatorServicer_to_server(_MitigatorService(self), server)
+
+    def _call(self, channel, outgoing):
+        return mitigator_pb2_grpc.ReverseMitigatorStub(channel).Mitigate(outgoing)
+
+    def _encode(self, cmd: str, data: Any):
+        if cmd == "mitigation":
+            return convert.mitigation_to_pb(data)
+        return None
+
+    def _on_message(self, msg):
+        self._deliver("mitigation", convert.mitigation_from_pb(msg))
 
     def _initdb(self, name: str):
         self.db = sqlite3.connect(f"{name}.mitigator.db")
@@ -185,3 +201,14 @@ class Mitigator(Component):
                         if result:
                             self._persist(result)
                     break
+
+
+class _MitigatorService(mitigator_pb2_grpc.MitigatorServicer):
+    """cb.components.v1.Mitigator: brain streams mitigations in, we stream status back."""
+
+    def __init__(self, mitigator: Mitigator):
+        self.mitigator = mitigator
+
+    async def Mitigate(self, request_iterator, context):
+        async for m in self.mitigator._serve_stream(request_iterator, context):
+            yield m

@@ -21,6 +21,12 @@ ANON_SUFFIX = "c"  # end of every anonymous substitute value, so we can easily r
 
 ci = None
 app = Flask(__name__)
+
+
+def device_value(key):
+    """The address in a DeviceKey ({"Internal": mac}, {"External": ip}, ...), or None."""
+    return next(iter(key.values()), None) if key else None
+
 log = logging.getLogger("werkzeug")
 log.setLevel(logging.ERROR)
 
@@ -270,19 +276,20 @@ class CaseInvestigator(Thread):
 
         # get virustotal report, add to case_text, add back to case as note
         vtrep = ""
-        chain_count = 0
-        for inf in c["inferences"]:
-            outside_host = inf["c2_chain"][-1][0]["External"]
-            vtrep += self.get_ip_report(outside_host) + "\n"
-            chain_count += 1
-            if chain_count == MAX_CHAINS:
-                break
-        self.add_note(case_id, vtrep)
+        for chain in c.get("chains", [])[:MAX_CHAINS]:
+            hops = chain.get("chain", [])
+            outside_host = hops[-1].get("External") if hops else None
+            if outside_host:
+                vtrep += self.get_ip_report(outside_host) + "\n"
+        if vtrep:
+            self.add_note(case_id, vtrep)
 
         # get manufacturer info from mac and add to text and case notes
-        mac = c["mac"]
-        macrep = self.get_manufacturer(mac)
-        self.add_note(case_id, macrep)
+        # (only internal devices have a mac; identity cases have no device at all)
+        mac = (c.get("device_id") or {}).get("Internal")
+        macrep = self.get_manufacturer(mac) if mac else "no device mac for this case"
+        if mac:
+            self.add_note(case_id, macrep)
 
         # let's see what Claude thinks of just the events, and add as a note
         # self.events_to_text() and self.chains_to_text() consistently anonymize all mac's
@@ -384,26 +391,22 @@ class CaseInvestigator(Thread):
             if prev_ts != None:
                 s = round(ev["ts"] - prev_ts, 3)
                 event_text += str(s) + " seconds later, "
-            peer_loc = "internal"
-            peer_key = None
-            if "External" in ev["peer"]:
-                peer_loc = "external"
-                peer_key = ev["peer"]["External"]
-            else:
-                peer_key = ev["peer"]["Internal"]
-            peer_sub = self.anonymize(peer_key)
-            event_text += (
-                ev["description"] + " involving " + peer_loc + " device " + peer_sub
-            )
-            tp = ev["trigger_packet"]["transport"]
-            event_text += " indicated by a packet of size " + str(
-                ev["trigger_packet"]["size"]
-            )
-            if "protocol" in tp:
-                event_text += ", protocol " + tp["protocol"]
-                if "src_port" in tp:
-                    event_text += ", source port " + str(tp["src_port"])
-                    event_text += ", dest port " + str(tp["dest_port"])
+            event_text += ev["description"]
+            peer = ev.get("peer") or {}
+            peer_key = device_value(peer)
+            if peer_key:
+                peer_loc = "external" if "External" in peer else "internal"
+                event_text += " involving " + peer_loc + " device " + self.anonymize(peer_key)
+            packet = ev.get("trigger_packet")
+            if packet:
+                tp = packet.get("transport") or {}
+                event_text += " indicated by a packet of size " + str(packet.get("size"))
+                if tp.get("protocol"):
+                    event_text += ", protocol " + tp["protocol"]
+                    if "src_port" in tp:
+                        event_text += ", source port " + str(tp["src_port"])
+                    if "dest_port" in tp:
+                        event_text += ", dest port " + str(tp["dest_port"])
             event_text += ";\n"
             prev_ts = ev["ts"]
         return event_text
@@ -411,28 +414,28 @@ class CaseInvestigator(Thread):
     def chains_to_text(self, c):
         """Construct anonymized text narrative out of the list of possible C2 chains"""
         chain_text = ""
-        chain_count = 0
-        for inf in c["inferences"]:
-            for devs in inf["c2_chain"]:
-                if "External" in devs[0]:
-                    chain_text += "(external IP " + devs[0]["External"] + ")"
+        for chain in c.get("chains", [])[:MAX_CHAINS]:
+            hops = []
+            for dev in chain.get("chain", []):
+                if "External" in dev:
+                    hops.append("(external IP " + dev["External"] + ")")
                 else:
-                    chain_text += (
-                        "(internal device "
-                        + self.anonymize(devs[0]["Internal"])
-                        + ") <-> "
-                    )
+                    hops.append("(internal device " + self.anonymize(device_value(dev)) + ")")
+            chain_text += " <-> ".join(hops)
             chain_text += (
-                ", overall detection confidence " + str(round(inf["average"], 4)) + "\n"
+                ", overall detection confidence " + str(round(chain["average"], 4)) + "\n"
             )
-            chain_count += 1
-            if chain_count == MAX_CHAINS:
-                break
         return chain_text
 
     def get_actor_ip(self, case):
-        actor_ip = None
-        actor_mac = case["mac"]
+        # brain fills in actor_ip when it knows it; otherwise look for the
+        # device's mac in the trigger packets
+        actor_ip = case.get("actor_ip")
+        if actor_ip:
+            return actor_ip
+        actor_mac = (case.get("device_id") or {}).get("Internal")
+        if not actor_mac:
+            return None
         for ev in case["events"]:
             tp = ev.get("trigger_packet")
             if tp != None:
@@ -451,23 +454,19 @@ class CaseInvestigator(Thread):
     def clean_case(self, case):
         """Clean extra data out of Case json that human analyst won't want"""
         c = copy.deepcopy(case)
-        del c["fabric"]
-        del c["expiry"]
-        del c["closed"]
+        c.pop("closed", None)
         evid = 1
         for ev in c["events"]:
             ev["event_id"] = evid  # replace long guid with short index
             evid += 1
-            if "trigger_packet" in ev:
-                del ev["trigger_packet"]["lifecycle"]
-        if len(c["inferences"]) > 3:
-            c["inferences"] = c["inferences"][0:3]
-        for inf in c["inferences"]:
-            del inf["histogram"]
-            del inf["inference_id"]
-            del inf["ts"]
-            for ci in range(0, len(inf["c2_chain"])):
-                inf["c2_chain"][ci] = inf["c2_chain"][ci][0]
+        # keep the top chains as plain lists of devices with their score
+        c["chains"] = [
+            {
+                "chain": [device_value(d) for d in chain.get("chain", [])],
+                "average": chain.get("average"),
+            }
+            for chain in c.get("chains", [])[:MAX_CHAINS]
+        ]
         return c
 
     def pull_defcon(self):

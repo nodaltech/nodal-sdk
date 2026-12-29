@@ -3,7 +3,7 @@
 A Nodal SDK **feeder** that turns OneDrive and SharePoint file changes into
 Cyberbrain events. It is a small Flask webserver, meant to run behind nginx,
 that receives **Microsoft Graph change notifications**, fetches what changed,
-and pushes it into Brain over the SDK's encrypted ZMQ channel.
+and pushes it into Brain over the SDK's mutual-TLS gRPC stream.
 
 The whole service is one path:
 
@@ -95,7 +95,7 @@ required, and a missing, empty or malformed value stops the feeder at startup.
                                      GET /drives/{id}/root/delta │ inline
                                                                  │ map -> EventBuilder
                                                                  ▼
-                                                          feeder.send ──ZMQ (curve)──> Brain
+                                                          feeder.send ──gRPC (mTLS)──> Brain
    subscription thread ──> POST/PATCH /subscriptions
 ```
 
@@ -109,9 +109,9 @@ required, and a missing, empty or malformed value stops the feeder at startup.
   first deletes any subscription pointing at our own `NOTIFICATION_URL`, so a
   restart inside a subscription's lifetime does not leave the old one live and
   get every change notified twice.
-* **asyncio loop** sends nothing. It stays running because the SDK's curve
-  authenticator is an asyncio task on it, and without a live loop Brain cannot
-  authenticate to the socket.
+* **asyncio loop** sends nothing itself. It stays running because the SDK's gRPC
+  server runs on it: Brain connects into that server, and `feeder.send()` from
+  the webhook thread hands events to the loop to stream out.
 
 A drive is primed with `delta?token=latest` when first subscribed, so adopting
 it does not replay its existing contents into Brain as a flood of "created"
@@ -179,7 +179,9 @@ Fill in `o365_feeder.yaml` (see `o365_feeder.yaml.example`):
 |-----|-------|
 | `COMPONENT_NAME` / `COMPONENT_TOKEN` | Must match the component configured in your ghost |
 | `COMPONENT_IP` / `LISTEN_PORT` | Where Brain connects *in* to this feeder |
+| `CONNECT_BRAIN_URI` | Instead of those two, where this feeder connects to Brain |
 | `GHOST_URL` | `https://<ghost fqdn>/api/components/handshake` |
+| `CA_CERT` | The ghost's CA certificate (default `ca.crt`, relative to the working directory). Brain is only accepted if its certificate chains to it. The feeder keeps its own key and certificate in `certs/<COMPONENT_NAME>/` — keep `component.key`, the ghost locks the token to it |
 | `TENANT_ID` / `CLIENT_ID` / `CLIENT_SECRET` | From step 1 |
 | `NOTIFICATION_URL` | The **public HTTPS** URL nginx serves, e.g. `https://o365-feed.example.com/webhook/o365` |
 | `WEBHOOK_PATH` / `WEBHOOK_HOST` / `WEBHOOK_PORT` | Local bind, keep on loopback behind nginx |

@@ -1,0 +1,165 @@
+syntax = "proto3";
+package cb.common.v1;
+
+message Event {
+  string event_id = 1;
+  optional uint64 hash = 2;
+  optional double weight = 3;
+
+  DeviceKey device = 4;
+  optional DeviceKey peer = 5;
+  string description = 6;
+
+  optional string device_ip = 7;
+  optional string peer_ip = 8;
+  optional PacketInformation trigger_packet = 9;
+  optional IdentityData identity = 10;
+
+  map<string, string> metadata = 11;
+  optional double surprise = 12;
+
+  double ts = 13;
+}
+
+message Case {
+  string case_id = 1;
+  optional string group_id = 2;
+  string variant = 3;
+  string description = 4;
+  optional DeviceKey device_id = 5;
+  optional IdentityData identity = 6;
+  repeated Event events = 7;
+  repeated C2ChainAggregator chains = 8;
+  optional double surprise = 9;
+  optional double confidence = 10;
+  double ts = 11;
+  bool closed = 12;
+
+  // Soon Dep
+  string summary = 13;
+  map<string, uint64> ips = 14;
+  string ns_ip = 15;
+  optional string actor_ip = 16;
+  string fqdn = 17;
+}
+
+message Mitigation {
+  string mitigation_id = 1;
+  string mitigator = 2;
+  MitigationType targets = 3;
+  MitigationStatus status = 4;
+  map<string, string> metadata = 5;
+
+  string tag = 6;
+  optional string case_id = 7;
+  double ts = 8;
+  double expiry = 9;
+}
+
+// ----------------- packets --------------------
+
+message TransportInformation {
+  string protocol = 1;
+  optional string p_type = 2;
+  optional string p_subtype = 3;
+  optional uint32 flags = 4;
+  optional uint32 src_port = 5;
+  optional uint32 dest_port = 6;
+}
+
+message PacketInformation {
+  string src_ip = 1;
+  string dest_ip = 2;
+  string src_mac = 3;
+  string dest_mac = 4;
+  string src_dev_type = 5;
+  string dest_dev_type = 6;
+  uint32 size = 7;
+  double ts = 8;
+  TransportInformation transport = 9;
+  reserved 10;
+  reserved "probe_name";
+}
+
+// ----------------- identity --------------------
+
+message DeviceKey {
+  oneof kind {
+    // xx:xx:xx:xx:xx:xx MAC address
+    string internal = 1;
+    // IP address of an external device
+    string external = 2;
+    // IP address of a routed internal device
+    string routed_internal = 3;
+  }
+}
+
+message IdentityData {
+  string name = 1;
+  string source = 2;
+}
+
+// ----------------- chains --------------------
+
+message ChainInstance {
+  // (score, time) pair
+  double score = 1;
+  double ts = 2;
+}
+
+message C2ChainAggregator {
+  repeated DeviceKey chain = 1;
+  double average = 2;
+  repeated ChainInstance instances = 3;
+  double ts = 4;
+}
+
+// ----------------- mitigation --------------------
+
+enum MitigationStatus {
+  MITIGATION_STATUS_UNSPECIFIED = 0;
+  MITIGATION_STATUS_REQUESTED = 1;
+  MITIGATION_STATUS_UNREQUESTED = 2;
+  MITIGATION_STATUS_ENABLED = 3;
+  MITIGATION_STATUS_DISABLED = 4;
+}
+
+message MitigationType {
+  oneof kind {
+    IntExtIpTarget int_ext_ip = 1;
+    GlobalIpTarget global_ip = 2;
+    MacTarget mac = 3;
+    IsolationTarget isolation = 4;
+    DomainTarget domain = 5;
+    IdentityTarget identity = 6;
+  }
+}
+
+message IntExtIpTarget {
+  string int_ip = 1;
+  repeated uint32 int_ports = 2;
+  string ext_ip = 3;
+  repeated uint32 ext_ports = 4;
+}
+
+message GlobalIpTarget {
+  string ext_ip = 1;
+}
+
+message MacTarget {
+  string mac = 1;
+}
+
+message IsolationTarget {
+  string mac = 1;
+  string ip = 2;
+}
+
+message DomainTarget {
+  string fqdn = 1;
+}
+
+message IdentityTarget {
+  IdentityData identity = 1;
+}
+

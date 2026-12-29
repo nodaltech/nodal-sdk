@@ -1,0 +1,15 @@
+syntax = "proto3";
+package cb.components.v1;
+
+import "cb/common/v1/common.proto";
+import "google/protobuf/empty.proto";
+
+service Mitigator {
+  rpc Mitigate(stream cb.common.v1.Mitigation) returns (stream cb.common.v1.Mitigation);
+}
+
+// Served by the brain. Requests still come from the brain, so here they're
+// what the call returns, and the mitigator streams back what it did.
+service ReverseMitigator {
+  rpc Mitigate(stream cb.common.v1.Mitigation) returns (stream cb.common.v1.Mitigation);
+}

@@ -2,7 +2,7 @@
 
 Python SDK for building external components that integrate with [Nodal Cyberbrain](https://nodaltechnologies.com).
 
-The SDK provides three component types for interacting with the Cyberbrain over encrypted ZeroMQ connections:
+The SDK provides three component types for interacting with the Cyberbrain over gRPC with mutual TLS:
 
 - **Mitigator** — Receives block/unblock requests and enacts firewall rules
 - **Feeder** — Pushes security events into the Cyberbrain from external sources
@@ -17,11 +17,13 @@ git clone https://github.com/nodaltech/nodal-sdk.git && cd nodal-sdk
 pip install -e .
 ```
 
-**Dependencies:** `zmq`, `requests`
+**Dependencies:** `grpcio`, `protobuf`, `cryptography`, `requests`
 
 ## Quick Start
 
 Every component follows the same pattern: create an instance, register with Ghost (the Cyberbrain's auth proxy), then run your logic in an async loop.
+
+If the Cyberbrain is hosted elsewhere, or can't reach your component, see [Connecting to the Cyberbrain](#connecting-to-the-cyberbrain).
 
 ```python
 import asyncio
@@ -39,15 +41,74 @@ if __name__ == "__main__":
 
 All components authenticate through Ghost before communicating with the Cyberbrain. Call `register()` with:
 
-- **ip** — The IP address your component is reachable at
-- **ghost_uri** — The Ghost handshake endpoint (e.g. `http://localhost:8080/api/components/handshake`)
+- **ip** — The IP address the Cyberbrain reaches your component at, or `None` with `connect_brain_uri`
+- **handshake_uri** — The Ghost handshake endpoint (e.g. `http://localhost:8080/api/components/handshake`)
 - **token** — A shared secret configured in Ghost
+- **ca_cert** *(optional, default `ca.crt`)* — Ghost's CA certificate. Get it from your Ghost and keep it next to the component.
+- **connect_brain_uri** *(optional)* — Connect to the Cyberbrain instead, see [below](#connecting-to-the-cyberbrain)
 
 ```python
-await component.register("127.0.0.1", "http://localhost:8080/api/components/handshake", "my_token")
+await component.register("127.0.0.1", "http://localhost:8080/api/components/handshake", "my_token", ca_cert="ca.crt")
 ```
 
-Under the hood, this performs an ECC key exchange: the SDK generates a CurveZMQ keypair, sends the public key to Ghost, and receives the Cyberbrain's public key in return. All subsequent ZMQ traffic is encrypted and mutually authenticated. Keys are stored in `./curve/<component_name>/`.
+Under the hood, the SDK generates a private key and a certificate signing request, and sends the CSR to Ghost together with an HMAC-SHA256 keyed by the token (the token itself never leaves the component). Ghost returns a certificate for `<component_name>.<component_type>` signed by its CA, with an HMAC of its own that the SDK checks. It then starts a gRPC server on the component's port. The Cyberbrain connects in over mutual TLS: it presents its own Ghost-issued certificate, and the component only serves a caller whose certificate chains to `ca_cert` and names it as a brain (`<name>.brain`).
+
+The key and certificate are stored in `./certs/<component_name>/`. Every start enrolls again with the same key, which renews the certificate and tells Ghost the component's current address. The stored certificate is only used while Ghost can't be reached. Ghost locks a token to the first key that enrolls with it, so keep `component.key`: if it is lost, remove the component's enrollment in Ghost before the component can enroll again (Ghost answers 409 until then).
+
+The gRPC services are defined in `proto/` (`cb.components.v1`); the generated code lives in `nodal_sdk/pb/`, is committed, and is rebuilt with `scripts/gen_proto.sh`. Components still work with plain dicts (see `nodal_sdk/types.py`); the SDK converts to and from protobuf.
+
+### Connecting to the Cyberbrain
+
+A component and the Cyberbrain keep one connection open between them, and either side can make it. What they send each other over it is the same.
+
+```
+Default: the Cyberbrain connects          With connect_brain_uri: the component connects
+
+  Cyberbrain ───────► component             Cyberbrain ◄─────── component
+                      opens a port          opens a port
+```
+
+| | The Cyberbrain connects | The component connects |
+|---|---|---|
+| Use it when | Both are on the same network | The Cyberbrain is hosted, or the component is behind NAT or a firewall |
+| Who opens a port | The component | The Cyberbrain, one for all components |
+| `register()` gets | `ip`, and the port given to the constructor | `connect_brain_uri` |
+
+Each component chooses for itself, so one Cyberbrain can have both kinds.
+
+**1. Start the Cyberbrain with a port for components.** Without this it only makes connections, and accepts none:
+
+```bash
+dib --bind 0.0.0.0:3334      # or DIB_BIND=0.0.0.0:3334
+```
+
+**2. Give the component that address.** It needs no `ip` or port of its own:
+
+```python
+ghost = "https://ghost.example.com/api/components/handshake"
+brain = "https://brain.example.com:3334"
+
+feeder = Feeder("my-feed")
+await feeder.register(None, ghost, "token", connect_brain_uri=brain)
+```
+
+`Reporter` and `Mitigator` work the same way. Without a port in the address it's 443. The examples do this when `CONNECT_BRAIN_URI` is set in their config.
+
+`register()` returns once Ghost has enrolled the component. The connection itself is made in the background, and retried every 10 seconds for as long as the component runs. To switch an existing component to the other direction, change its `register()` call and restart it: Ghost tells the Cyberbrain.
+
+**While they're disconnected, messages are lost in both directions.** Events from a feeder are dropped, and the Cyberbrain doesn't repeat cases or mitigation requests. A mitigator that's away when a block is requested won't enact it.
+
+Security is the same in both directions: mutual TLS with certificates from Ghost. The component only connects to a server whose certificate says `brain.brain`, so the Cyberbrain has to have its default name, `brain`. The Cyberbrain only accepts components that enrolled this way, under their own name and type.
+
+What the component prints:
+
+| Message | Meaning |
+|---|---|
+| `connected to brain at ...` | The Cyberbrain accepted the component |
+| `CAN'T REACH BRAIN ... Connection refused` | Nothing listens there. Was the Cyberbrain started with `--bind`, and is the port right? |
+| `CAN'T REACH BRAIN ... Tls handshake failed` | Something else answers there, or `ca.crt` is from another Ghost |
+| `CAN'T REACH BRAIN ... PERMISSION_DENIED` | The Cyberbrain isn't expecting this component. Right after enrolling, the next try may work. Otherwise check that it's connected to the same Ghost |
+| `LOST BRAIN ...` | The connection ended, and is being retried |
 
 ## Mitigator
 
@@ -282,6 +343,7 @@ The `examples/` directory contains production-ready component implementations:
 | `webhook_case_reporter.py` | Reporter | POST cases to a webhook URL |
 | `syslog.py` | Reporter | Syslog output in JSON or CEF format |
 | `webhooks/CaseInvestigator.py` | Reporter | AI-powered case investigation with Claude |
+| `office365/` | Feeder | Microsoft Graph change notifications: OneDrive and SharePoint file changes |
 
 ## Project Structure
 
@@ -290,12 +352,16 @@ nodal-sdk/
 ├── nodal_sdk/           # SDK package
 │   ├── __init__.py      # Exports: Mitigator, Feeder, Reporter, Component
 │   ├── types.py         # TypedDict definitions
-│   ├── component.py     # Base Component class (ZMQ + handshake)
+│   ├── component.py     # Base Component class (connection to brain + handshake)
 │   ├── mitigator.py     # Mitigator + Mitigation wrapper
 │   ├── feeder.py        # Feeder + EventBuilder
 │   ├── reporter.py      # Reporter (subscribe + handle)
-│   ├── auth.py          # CurveZMQ authenticator
-│   └── curve.py         # ECC key management
+│   ├── tls.py           # Key, CSR and certificate enrollment with Ghost
+│   ├── convert.py       # dict <-> protobuf conversion
+│   └── pb/              # Generated protobuf/gRPC code (do not edit)
+├── proto/               # Protobuf definitions (cb.common.v1, cb.components.v1)
+├── scripts/gen_proto.sh # Regenerates nodal_sdk/pb from proto/
+├── tests/               # python -m unittest discover tests
 ├── base/                # Minimal implementation skeletons
 ├── examples/            # Production-ready examples
 └── pyproject.toml
