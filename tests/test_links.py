@@ -160,9 +160,6 @@ class Links(unittest.IsolatedAsyncioTestCase):
         self.root = Root()
         self.ghost = Ghost(self.root)
         self.addCleanup(self.ghost.stop)
-        with open("ca.crt", "wb") as f:
-            f.write(self.root.pem)
-
         self.log = io.StringIO()
         output = contextlib.redirect_stdout(self.log)
         output.__enter__()
@@ -297,6 +294,8 @@ class Links(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([a.get("port") for a in self.ghost.asked], [None, 24714])
         self.assertEqual(Path("certs/f/component.key").read_text(), key)
 
+        self.assertEqual(Path("certs/f/ca.crt").read_bytes(), self.root.pem)
+
         # The stored certificate is for when the ghost is away, not for when it refuses.
         self.ghost.status = 503
         await self.register(Feeder("f"), 1)
@@ -305,6 +304,22 @@ class Links(unittest.IsolatedAsyncioTestCase):
             self.ghost.status = status
             with self.assertRaisesRegex(RuntimeError, str(status)):
                 await self.register(Feeder("f"), 1)
+
+    async def test_trusts_only_the_ghosts_ca(self):
+        Path("other.crt").write_bytes(Root().pem)
+        with self.assertRaisesRegex(RuntimeError, "other.crt"):
+            await self.register(Feeder("f"), 1, ca_cert="other.crt")
+        Path("ours.crt").write_bytes(self.root.pem)
+        await self.register(Feeder("f"), 1, ca_cert="ours.crt")
+        with self.assertRaises(FileNotFoundError):
+            await self.register(Feeder("f"), 1, ca_cert="missing.crt")
+
+        # One that doesn't know the token can't make us trust its CA.
+        with mock.patch(f"{__name__}.TOKEN", "guess"):
+            feeder = Feeder("g")
+            with self.assertRaisesRegex(RuntimeError, "not trusting it"):
+                await feeder.register(None, self.ghost.uri, "secret", connect_brain_uri="x:1")
+        self.assertFalse(Path("certs/g/ca.crt").exists())
 
 
 if __name__ == "__main__":

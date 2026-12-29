@@ -123,7 +123,7 @@ class Component:
         ip: str | None,
         handshake_uri: str,
         token: str,
-        ca_cert: str = "ca.crt",
+        ca_cert: str | None = None,
         cert_dir: str = "certs",
         connect_brain_uri: str | None = None,
     ):
@@ -132,7 +132,8 @@ class Component:
         ip:                address brain will use to reach this component
         handshake_uri:     ghost URL, usually https://<ghost fqdn>/api/components/handshake
         token:             component token configured in the ghost
-        ca_cert:           the ghost's CA certificate, used to authenticate brain
+        ca_cert:           a file with the only CA to trust. By default it's the ghost's, which
+                           comes with the certificate
         cert_dir:          where this component's key and certificate are kept
         connect_brain_uri: where brain listens, such as https://brain.example.com:3334. The
                            component then connects to it, keeps retrying in the background,

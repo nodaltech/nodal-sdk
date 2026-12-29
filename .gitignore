@@ -4,3 +4,6 @@ venv
 
 curve
 *.db
+
+# Private keys and certificates of components that ran here
+certs/

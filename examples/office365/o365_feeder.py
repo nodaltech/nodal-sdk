@@ -79,8 +79,9 @@ COMPONENT_NAME: "office365" # Component name configured in your ghost
 COMPONENT_TOKEN: "" # Component token configured in your ghost
 COMPONENT_IP: "127.0.0.1" # Addr where brain can reach this component
 LISTEN_PORT: 4002  # Port for brain to connect to this component on
+# CONNECT_BRAIN_URI: "https://brain.example.com:3334" # connect to brain, for when it cannot reach us
 GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake
-CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects
+# CA_CERT: "ca.crt" # trust only this CA; by default it is the one from ghost
 
 # ---- Entra app registration ----
 # Needs the Microsoft Graph *application* permissions Files.Read.All (or
@@ -464,7 +465,7 @@ async def main():
         conf.get("COMPONENT_IP"),
         conf["GHOST_URL"],
         conf["COMPONENT_TOKEN"],
-        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        ca_cert=conf.get("CA_CERT"),
         connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
     )
     log.info("registered feeder '%s' with ghost", conf["COMPONENT_NAME"])

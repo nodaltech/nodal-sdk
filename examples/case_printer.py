@@ -32,7 +32,8 @@ async def main():
                 'GHOST_URL: "http://localhost:8080/api/components/handshake" # usually https://<ghost fqdn>/api/components/handshake\n'
             )
             fout.write(
-                'CA_CERT: "ca.crt" # ghost CA certificate; used to verify brain when it connects\n'
+                '# CONNECT_BRAIN_URI: "https://brain.example.com:3334" # connect to brain, for when it cannot reach us\n'
+                '# CA_CERT: "ca.crt" # trust only this CA; by default it is the one from ghost\n'
             )
         print("wrote config file " + cf + " in local dir, please edit it")
         exit(1)
@@ -42,7 +43,7 @@ async def main():
         conf.get("COMPONENT_IP"),
         conf["GHOST_URL"],
         conf["COMPONENT_TOKEN"],
-        ca_cert=conf.get("CA_CERT", "ca.crt"),
+        ca_cert=conf.get("CA_CERT"),
         connect_brain_uri=conf.get("CONNECT_BRAIN_URI"),
     )
     reporter.subscribe_cases()

@@ -5,7 +5,9 @@ with an HMAC keyed by its component token (the token itself is never sent). It
 gets back a certificate signed by the ghost CA. The ghost locks the token to the
 first key that enrolls with it, so the key is kept and reused on renewal.
 Brain trusts that CA, so it will accept the component's cert; the component
-trusts the same CA (ca.crt) to authenticate brain when it connects in.
+trusts the same CA to authenticate brain. It comes with the certificate, and the
+reply's HMAC proves it's from a ghost that knows our token. With a `ca_path` only
+that CA is trusted, whatever the ghost sends.
 
 Files live under ./certs/<name>/. Every start enrolls again with the same key,
 which renews the certificate and tells the ghost where brain finds us now. The
@@ -44,14 +46,12 @@ class Identity:
 
 def _paths(name: str, cert_dir: str):
     d = os.path.join(cert_dir, name)
-    return d, os.path.join(d, "component.key"), os.path.join(d, "component.crt")
+    return d, os.path.join(d, "component.key"), os.path.join(d, "component.crt"), os.path.join(d, "ca.crt")
 
 
 def _load_ca(ca_path: str) -> bytes:
     if not os.path.isfile(ca_path):
-        raise FileNotFoundError(
-            f"CA certificate {ca_path!r} not found - copy the ghost's ca.crt next to this component"
-        )
+        raise FileNotFoundError(f"CA certificate {ca_path!r} not found")
     with open(ca_path, "rb") as f:
         return f.read()
 
@@ -120,17 +120,18 @@ def _enroll(url: str, token: str, *, name: str, role: str, address: Address | No
     return cert.encode("utf-8"), ca.encode("utf-8")
 
 
-def _saved(cert_path: str, ca_pem: bytes) -> bytes | None:
-    """The certificate from an earlier handshake, if it still works."""
-    if not os.path.isfile(cert_path):
+def _saved(key_pem: bytes, cert_path: str, ca_path: str) -> Identity | None:
+    """What an earlier handshake gave us, if it still works."""
+    if not os.path.isfile(cert_path) or not os.path.isfile(ca_path):
         return None
     with open(cert_path, "rb") as f:
         cert_pem = f.read()
+    ca_pem = _load_ca(ca_path)
     why = _usable(cert_pem, ca_pem)
     if why is not None:
         print(f"Stored certificate can't be used: {why}")
         return None
-    return cert_pem
+    return Identity(key_pem, cert_pem, ca_pem)
 
 
 def load_or_enroll(
@@ -140,11 +141,11 @@ def load_or_enroll(
     address: Address | None,
     token: str,
     handshake_url: str,
-    ca_path: str,
+    ca_path: str | None = None,
     cert_dir: str = "certs",
 ) -> Identity:
-    ca_pem = _load_ca(ca_path)
-    d, key_path, cert_path = _paths(name, cert_dir)
+    d, key_path, cert_path, saved_ca_path = _paths(name, cert_dir)
+    pinned = _load_ca(ca_path) if ca_path else None
     role = component_type.lower()
 
     key = None
@@ -182,12 +183,13 @@ def load_or_enroll(
     except Refused:
         raise
     except (requests.RequestException, RuntimeError) as e:
-        saved = _saved(cert_path, ca_pem)
+        saved = _saved(key_pem, cert_path, ca_path or saved_ca_path)
         if saved is None:
             raise
         print(f"Using the certificate from an earlier handshake, couldn't enroll with ghost now: {e}")
-        return Identity(key_pem, saved, ca_pem)
+        return saved
 
+    ca_pem = pinned or issuer_pem
     why = _usable(cert_pem, ca_pem)
     if why is not None:
         same = issuer_pem.strip() == ca_pem.strip()
@@ -196,8 +198,9 @@ def load_or_enroll(
             + ("" if same else f"; the ghost's CA differs from {ca_path}, is it the right ca.crt?")
         )
 
-    with open(cert_path, "wb") as f:
-        f.write(cert_pem)
+    for path, pem in ((saved_ca_path, issuer_pem), (cert_path, cert_pem)):
+        with open(path, "wb") as f:
+            f.write(pem)
 
     print(f"Handshake with ghost at {handshake_url} completed; certificate saved to {cert_path}")
     return Identity(key_pem, cert_pem, ca_pem)

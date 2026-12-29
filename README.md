@@ -44,14 +44,14 @@ All components authenticate through Ghost before communicating with the Cyberbra
 - **ip** — The IP address the Cyberbrain reaches your component at, or `None` with `connect_brain_uri`
 - **handshake_uri** — The Ghost handshake endpoint (e.g. `http://localhost:8080/api/components/handshake`)
 - **token** — A shared secret configured in Ghost
-- **ca_cert** *(optional, default `ca.crt`)* — Ghost's CA certificate. Get it from your Ghost and keep it next to the component.
+- **ca_cert** *(optional)* — A file with the only CA certificate to trust. By default the component trusts its Ghost's, which it gets while enrolling
 - **connect_brain_uri** *(optional)* — Connect to the Cyberbrain instead, see [below](#connecting-to-the-cyberbrain)
 
 ```python
-await component.register("127.0.0.1", "http://localhost:8080/api/components/handshake", "my_token", ca_cert="ca.crt")
+await component.register("127.0.0.1", "http://localhost:8080/api/components/handshake", "my_token")
 ```
 
-Under the hood, the SDK generates a private key and a certificate signing request, and sends the CSR to Ghost together with an HMAC-SHA256 keyed by the token (the token itself never leaves the component). Ghost returns a certificate for `<component_name>.<component_type>` signed by its CA, with an HMAC of its own that the SDK checks. It then starts a gRPC server on the component's port. The Cyberbrain connects in over mutual TLS: it presents its own Ghost-issued certificate, and the component only serves a caller whose certificate chains to `ca_cert` and names it as a brain (`<name>.brain`).
+Under the hood, the SDK generates a private key and a certificate signing request, and sends the CSR to Ghost together with an HMAC-SHA256 keyed by the token (the token itself never leaves the component). Ghost returns a certificate for `<component_name>.<component_type>` signed by its CA, and the CA's own certificate, with an HMAC that the SDK checks. Only a Ghost that knows the token can make that, so nothing has to be copied by hand. It then starts a gRPC server on the component's port. The Cyberbrain connects in over mutual TLS: it presents its own Ghost-issued certificate, and the component only serves a caller whose certificate is from that CA and names it as a brain (`<name>.brain`).
 
 The key and certificate are stored in `./certs/<component_name>/`. Every start enrolls again with the same key, which renews the certificate and tells Ghost the component's current address. The stored certificate is only used while Ghost can't be reached. Ghost locks a token to the first key that enrolls with it, so keep `component.key`: if it is lost, remove the component's enrollment in Ghost before the component can enroll again (Ghost answers 409 until then).
 
@@ -106,7 +106,7 @@ What the component prints:
 |---|---|
 | `connected to brain at ...` | The Cyberbrain accepted the component |
 | `CAN'T REACH BRAIN ... Connection refused` | Nothing listens there. Was the Cyberbrain started with `--bind`, and is the port right? |
-| `CAN'T REACH BRAIN ... Tls handshake failed` | Something else answers there, or `ca.crt` is from another Ghost |
+| `CAN'T REACH BRAIN ... Tls handshake failed` | Something else answers there, or the Cyberbrain belongs to another Ghost |
 | `CAN'T REACH BRAIN ... PERMISSION_DENIED` | The Cyberbrain isn't expecting this component. Right after enrolling, the next try may work. Otherwise check that it's connected to the same Ghost |
 | `LOST BRAIN ...` | The connection ended, and is being retried |
 

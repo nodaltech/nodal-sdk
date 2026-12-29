@@ -181,7 +181,7 @@ Fill in `o365_feeder.yaml` (see `o365_feeder.yaml.example`):
 | `COMPONENT_IP` / `LISTEN_PORT` | Where Brain connects *in* to this feeder |
 | `CONNECT_BRAIN_URI` | Instead of those two, where this feeder connects to Brain |
 | `GHOST_URL` | `https://<ghost fqdn>/api/components/handshake` |
-| `CA_CERT` | The ghost's CA certificate (default `ca.crt`, relative to the working directory). Brain is only accepted if its certificate chains to it. The feeder keeps its own key and certificate in `certs/<COMPONENT_NAME>/` — keep `component.key`, the ghost locks the token to it |
+| `CA_CERT` | Optional: a file with the only CA to trust. By default it's the ghost's, which the feeder gets while enrolling. Brain is only accepted if its certificate chains to it. The feeder keeps its own key and certificate in `certs/<COMPONENT_NAME>/` — keep `component.key`, the ghost locks the token to it |
 | `TENANT_ID` / `CLIENT_ID` / `CLIENT_SECRET` | From step 1 |
 | `NOTIFICATION_URL` | The **public HTTPS** URL nginx serves, e.g. `https://o365-feed.example.com/webhook/o365` |
 | `WEBHOOK_PATH` / `WEBHOOK_HOST` / `WEBHOOK_PORT` | Local bind, keep on loopback behind nginx |
